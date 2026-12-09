@@ -7,6 +7,11 @@ version=$(meson introspect build --projectinfo | python3 -c 'import json, sys; p
 app="$PWD/dist/Morse Skimmer.app"
 contents="$app/Contents"
 executable="$contents/MacOS/MorseSkimmer"
+# Re-runs failed before here: dylibbundler refuses to overwrite a framework
+# already copied into the app on a previous run, so start from a clean app
+# and archive every time instead of reusing the old ones.
+rm -rf "$app"
+rm -f "dist/MorseSkimmer-macOS-$arch.zip"
 mkdir -p "$contents/MacOS" "$contents/Resources/locale/zh_CN/LC_MESSAGES"
 install -m 755 build/MorseSkimmer "$executable"
 install -m 644 build/morseskimmer.mo "$contents/Resources/locale/zh_CN/LC_MESSAGES/"
