@@ -1288,23 +1288,34 @@ private:
     }
 
     void updateHeightLimit(bool keepWaterfallFull = false) {
-        // Intentionally does nothing to the window size now. The previous
-        // versions all locked the window on Windows in one way or another:
-        // the proportion flip left ghost headers, and the chart max height
-        // version left the window at a fixed size larger than the screen,
-        // unable to resize or maximise. So no SetMaxSize, no SetSizeHints
-        // height, and no forced SetSize here. The layout is just chart 10
-        // to transcript 1, set once at creation, so the window resizes and
-        // maximises normally and the transcript grows with it. The
-        // waterfall will grow a little too when the window grows taller,
-        // instead of staying perfectly locked, until a lock that does not
-        // freeze the window is found. keepWaterfallFull is unused for now.
+        // Cap the waterfall at its full-band height, nothing else. The
+        // earlier max-height version also set the window minimum height
+        // and forced the window size, and called Layout() when the max
+        // changed, and that left the window locked larger than the screen
+        // on Windows. This version does none of that: no SetSizeHints,
+        // no forced SetSize, no Layout() call here at all. The sizer
+        // applies the cap on its normal layout pass during a resize, so
+        // extra height goes to the transcript (proportion 1) once the
+        // chart hits its max, while the window stays free to resize and
+        // maximise. The cap is only set when the band changes, and only
+        // when it is a sane size, so a huge band can never force a huge
+        // window. keepWaterfallFull is unused for now.
         (void)keepWaterfallFull;
-        if (IsIconized()) return;
-        // Clear any max height a previous build may have left on the chart
-        // in this session, so it cannot cap the layout.
-        if (chart_ && chart_->GetMaxSize().y != wxDefaultCoord)
-            chart_->SetMaxSize(wxSize(wxDefaultCoord, wxDefaultCoord));
+        if (IsIconized() || !chart_ || !chart_->IsShown()) return;
+        const bool bandwidthKnown = settings_.mode != ReceiverMode::SdrConsole ||
+                                    (receiver_.running() && consoleSpectrum_.sampleRate > 0);
+        if (!bandwidthKnown) return;
+        const int bandwidth = waterfallBand_.high - waterfallBand_.low;
+        const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
+        const int chartLimit = waterfallTopInset + rows + waterfallBottomInset;
+        // Sane cap only: a normal 2900 Hz band at 8 Hz per pixel is about
+        // 374 px. Anything over 1000 px means the band is far wider than
+        // the window, so do not cap at all in that case.
+        const int newMax = (chartLimit >= 100 && chartLimit <= 1000) ? chartLimit : wxDefaultCoord;
+        if (newMax != lastChartMax_) {
+            lastChartMax_ = newMax;
+            chart_->SetMaxSize(wxSize(wxDefaultCoord, newMax));
+        }
     }
 
     void pan(int pixels) {
@@ -2693,6 +2704,7 @@ private:
     BandmapLayout plot_;
     std::optional<int> viewedVfoOffset_;
     ReceiverBand waterfallBand_ = receiverBand(ReceiverMode::Audio);
+    int lastChartMax_ = wxDefaultCoord;
     int bandmapMinWidth_ = 155;
     BandmapLabelMode labelMode_ = BandmapLabelMode::VerifiedCalls;
     bool filteringLabels_ = true, showReports_ = false;
