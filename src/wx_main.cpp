@@ -902,19 +902,28 @@ private:
     // the window, so the popup is right-aligned to it: its right edge lines
     // up with the button's right edge, instead of its left edge lining up
     // with the button's left edge and running off the right of the window.
-    // Position() needs the popup's real size to flip it if it would run off
-    // screen, so pass GetSize(), not (0, 0): a zero size told it the popup
-    // had no width, so it never flipped and Reset was cut off.
+    // Do not use Position() for this: its second argument is the size of
+    // the button the popup is anchored to, not the popup size, so passing
+    // the popup size there shifted the popup right and down by its own
+    // width and height. Place it by hand with Move() instead, then clamp
+    // it to the screen, flipping above the button if there is no room below.
     void showTranscriptFontPopup() {
         if (!transcriptFontMenuButton_) return;
         auto* popup = new TranscriptFontPopup(
             this, [this] { return transcriptFontSize_; },
             [this](int size) { setTranscriptFontSize(size); });
         const wxSize popupSize = popup->GetSize();
+        const wxPoint buttonPos = transcriptFontMenuButton_->GetScreenPosition();
         const wxSize buttonSize = transcriptFontMenuButton_->GetSize();
-        const wxPoint origin = transcriptFontMenuButton_->GetScreenPosition() +
-                               wxPoint(buttonSize.x - popupSize.x, buttonSize.y);
-        popup->Position(origin, popupSize);
+        wxPoint origin(buttonPos.x + buttonSize.x - popupSize.x,
+                       buttonPos.y + buttonSize.y);
+        const wxRect screen = wxGetClientDisplayRect();
+        if (origin.x < screen.x) origin.x = screen.x;
+        if (origin.x + popupSize.x > screen.GetRight())
+            origin.x = screen.GetRight() - popupSize.x;
+        if (origin.y + popupSize.y > screen.GetBottom())
+            origin.y = buttonPos.y - popupSize.y;
+        popup->Move(origin);
         popup->Popup();
     }
 
