@@ -660,12 +660,13 @@ public:
         });
         chart_->SetMinSize(wxSize(wxDefaultCoord, FromDIP(36)));
         chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal to open its transcript, or Shift-click to pin a frequency."));
-        // Chart 10, transcript 1: most extra height goes to the waterfall
-        // while it is still below its full height, then the chart's max
-        // size (set in updateHeightLimit) caps it and all further height
-        // goes to the transcript. No proportion flipping, so the header
-        // never jumps in one step during a drag.
-        col->Add(chart_, 10, wxEXPAND);
+        // Chart 1, transcript 0, as upstream: extra height goes to the
+        // waterfall by proportion, but updateHeightLimit grows the
+        // transcript text minimum height by exactly the amount the
+        // window is taller than a full waterfall, so the sizer gives
+        // that height to the transcript first and the waterfall stays
+        // at its full height. No max size, no proportion flip.
+        col->Add(chart_, 1, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
             updateView(e.GetSize().x, e.GetSize().y);
             chart_->Refresh(false);
@@ -735,7 +736,7 @@ public:
         });
         transcriptLayout->Add(transcriptText_, 1, wxEXPAND);
         transcriptPane_->SetSizer(transcriptLayout);
-        col->Add(transcriptPane_, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        col->Add(transcriptPane_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
         auto* root = new wxBoxSizer(wxVERTICAL);
         root->Add(body, 1, wxEXPAND);
         SetSizer(root);
@@ -1288,33 +1289,55 @@ private:
     }
 
     void updateHeightLimit(bool keepWaterfallFull = false) {
-        // Cap the waterfall at its full-band height, nothing else. The
-        // earlier max-height version also set the window minimum height
-        // and forced the window size, and called Layout() when the max
-        // changed, and that left the window locked larger than the screen
-        // on Windows. This version does none of that: no SetSizeHints,
-        // no forced SetSize, no Layout() call here at all. The sizer
-        // applies the cap on its normal layout pass during a resize, so
-        // extra height goes to the transcript (proportion 1) once the
-        // chart hits its max, while the window stays free to resize and
-        // maximise. The cap is only set when the band changes, and only
-        // when it is a sane size, so a huge band can never force a huge
-        // window. keepWaterfallFull is unused for now.
-        (void)keepWaterfallFull;
-        if (IsIconized() || !chart_ || !chart_->IsShown()) return;
+        // Grow the transcript text minimum height by exactly the amount
+        // the window is taller than a full waterfall. The sizer always
+        // gives a minimum height first, so that height goes to the
+        // transcript and the waterfall stays at its full height, with no
+        // max size, no proportion flip and no window size forcing.
+        // The max-size cap was tried and left dead grey space below the
+        // transcript on Windows: the sizer did not hand the capped space
+        // to the transcript. The flip moved the header in one step and
+        // left ghost copies. This moves the header gradually as the
+        // window is dragged, the same as a normal resize, which did not
+        // ghost. lastChartMax_ is no longer used, the chart max is
+        // cleared here so an earlier build cannot cap it.
+        if (IsIconized() || !chart_ || !transcriptText_) return;
+        if (chart_->GetMaxSize().y != wxDefaultCoord)
+            chart_->SetMaxSize(wxSize(wxDefaultCoord, wxDefaultCoord));
+        lastChartMax_ = wxDefaultCoord;
+        const int baseMin = 2 * transcriptText_->GetCharHeight() + FromDIP(8);
+        if (!chart_->IsShown()) {
+            if (transcriptText_->GetMinSize().y != baseMin) {
+                transcriptText_->SetMinSize(wxSize(wxDefaultCoord, baseMin));
+                chart_->GetParent()->Layout();
+            }
+            return;
+        }
         const bool bandwidthKnown = settings_.mode != ReceiverMode::SdrConsole ||
                                     (receiver_.running() && consoleSpectrum_.sampleRate > 0);
         if (!bandwidthKnown) return;
         const int bandwidth = waterfallBand_.high - waterfallBand_.low;
         const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
         const int chartLimit = waterfallTopInset + rows + waterfallBottomInset;
-        // Sane cap only: a normal 2900 Hz band at 8 Hz per pixel is about
-        // 374 px. Anything over 1000 px means the band is far wider than
-        // the window, so do not cap at all in that case.
-        const int newMax = (chartLimit >= 100 && chartLimit <= 1000) ? chartLimit : wxDefaultCoord;
-        if (newMax != lastChartMax_) {
-            lastChartMax_ = newMax;
-            chart_->SetMaxSize(wxSize(wxDefaultCoord, newMax));
+        if (chartLimit < 100 || chartLimit > 1000) return;
+        // Full height, from base minimums only, so it does not move as
+        // the transcript minimum grows: take the sizer minimum, swap
+        // the current chart and text minimums for their base values.
+        const int chartBaseMin = FromDIP(36);
+        const int chromeHeight = GetSize().y - GetClientSize().y;
+        const int calcMin = chart_->GetContainingSizer()->CalcMin().y;
+        const int minHeightBase = chromeHeight + calcMin - chart_->GetMinSize().y -
+                                  transcriptText_->GetMinSize().y + chartBaseMin + baseMin;
+        const int fullHeight = minHeightBase + std::max(0, chartLimit - chartBaseMin);
+        const int excess = std::max(0, GetSize().y - fullHeight);
+        const int newMin = baseMin + excess;
+        if (keepWaterfallFull && chart_->GetSize().y >= chartLimit && GetSize().y < fullHeight) {
+            SetSize(GetSize().x, fullHeight);
+            return;
+        }
+        if (transcriptText_->GetMinSize().y != newMin) {
+            transcriptText_->SetMinSize(wxSize(wxDefaultCoord, newMin));
+            chart_->GetParent()->Layout();
         }
     }
 
