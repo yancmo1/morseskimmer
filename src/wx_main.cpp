@@ -660,7 +660,12 @@ public:
         });
         chart_->SetMinSize(wxSize(wxDefaultCoord, FromDIP(36)));
         chart_->SetToolTip(_("Click the left scroll indicator to jump to a frequency. Right-drag, drag the ruler, or scroll to pan. Click a signal to open its transcript, or Shift-click to pin a frequency."));
-        col->Add(chart_, 1, wxEXPAND);
+        // Chart 10, transcript 1: most extra height goes to the waterfall
+        // while it is still below its full height, then the chart's max
+        // size (set in updateHeightLimit) caps it and all further height
+        // goes to the transcript. No proportion flipping, so the header
+        // never jumps in one step during a drag.
+        col->Add(chart_, 10, wxEXPAND);
         chart_->Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
             updateView(e.GetSize().x, e.GetSize().y);
             chart_->Refresh(false);
@@ -730,7 +735,7 @@ public:
         });
         transcriptLayout->Add(transcriptText_, 1, wxEXPAND);
         transcriptPane_->SetSizer(transcriptLayout);
-        col->Add(transcriptPane_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        col->Add(transcriptPane_, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
         auto* root = new wxBoxSizer(wxVERTICAL);
         root->Add(body, 1, wxEXPAND);
         SetSizer(root);
@@ -1196,7 +1201,6 @@ private:
         waterfallHeading_->Show(showSpectrogram_);
         bandmapHeading_->Show(showBandmap_);
         layout->Show(chart_, showChart);
-        layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
         layout->Show(transcriptPane_, showTranscript_);
         // Set the proportions first, then lay out once. updateHeightLimit
         // itself does not lay out, so this is the one layout for a
@@ -1310,57 +1314,39 @@ private:
         }
         if (GetMaxSize().y != wxDefaultCoord || GetMinSize().y != minHeight)
             SetSizeHints(mainWindowMinWidth, minHeight, wxDefaultCoord, wxDefaultCoord);
-        bool changed = false;
-        if (chart_->IsShown() && chartLimit != wxDefaultCoord) {
-            auto* layout = chart_->GetContainingSizer();
-            const int fullHeight = minHeight + std::max(0, chartLimit - chartBaseMin);
-            // A font-size change must not shrink the waterfall: if it was
-            // pinned at its full height, grow the window instead so the
-            // taller transcript fits under a full waterfall.
-            const bool wasTall = chartCurrentMin == chartLimit;
-            if (keepWaterfallFull && wasTall && size.y < fullHeight) {
-                SetSize(GetSize().x, fullHeight);
-                size.y = fullHeight;
+        // No proportion flipping here any more. The old flip (chart 1/0
+        // to 0/1 when the window crossed full height) moved the transcript
+        // header in one step during a drag, and on Windows the old header
+        // pixels stayed painted: one ghost at first, then a whole stack
+        // after each repaint attempt. Refresh(), Update(), Freeze() and
+        // double-buffering all made it worse, so they are gone too.
+        // Instead the chart has a fixed max height of chartLimit, with
+        // proportions 10 to 1 in favour of the chart. Extra height goes
+        // mostly to the waterfall until it hits its max, then the sizer
+        // hands everything left to the transcript, smoothly, with no flip.
+        if (chart_->IsShown()) {
+            const int newMax = chartLimit == wxDefaultCoord ? wxDefaultCoord : chartLimit;
+            if (chart_->GetMaxSize().y != newMax) {
+                chart_->SetMaxSize(wxSize(wxDefaultCoord, newMax));
+                // The max only changes when the band or zoom changes, never
+                // during a plain drag, so this one Layout is safe.
+                chart_->GetParent()->Layout();
             }
-            const bool tall = size.y >= fullHeight;
-            if (tall) {
-                if (chartCurrentMin != chartLimit) {
-                    chart_->SetMinSize(wxSize(wxDefaultCoord, chartLimit));
-                    changed = true;
-                }
-                if (layout->GetItem(chart_)->GetProportion() != 0) {
-                    layout->GetItem(chart_)->SetProportion(0);
-                    changed = true;
-                }
-                if (layout->GetItem(transcriptPane_)->GetProportion() != 1) {
-                    layout->GetItem(transcriptPane_)->SetProportion(1);
-                    changed = true;
-                }
-            } else {
-                if (chartCurrentMin != chartBaseMin) {
-                    chart_->SetMinSize(wxSize(wxDefaultCoord, chartBaseMin));
-                    changed = true;
-                }
-                if (layout->GetItem(chart_)->GetProportion() != 1) {
-                    layout->GetItem(chart_)->SetProportion(1);
-                    changed = true;
-                }
-                if (layout->GetItem(transcriptPane_)->GetProportion() != 0) {
-                    layout->GetItem(transcriptPane_)->SetProportion(0);
-                    changed = true;
+            if (chartLimit != wxDefaultCoord) {
+                const int fullHeight = minHeight + std::max(0, chartLimit - chartBaseMin);
+                // A font-size change must not shrink the waterfall: if it
+                // was at its full height, grow the window instead so the
+                // taller transcript fits under a full waterfall.
+                const bool waterfallFull = chart_->GetSize().y >= chartLimit;
+                if (keepWaterfallFull && waterfallFull && size.y < fullHeight) {
+                    SetSize(GetSize().x, fullHeight);
+                    size.y = fullHeight;
                 }
             }
         }
         if (size.y < minHeight) {
             if (IsMaximized()) Maximize(false);
             SetSize(GetSize().x, minHeight);
-        } else if (changed) {
-            // One plain Layout, nothing else. Refresh(), Update(),
-            // Freeze()/Thaw() and SetDoubleBuffered() were all tried
-            // here and each made the Windows ghost trail worse, so they
-            // are deliberately gone. This Layout runs from updateView
-            // via CallAfter, outside the size event itself.
-            chart_->GetParent()->Layout();
         }
     }
 
