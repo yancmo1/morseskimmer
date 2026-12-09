@@ -650,10 +650,6 @@ public:
         display_.configure(appearance_);
         createMenu();
         auto* body = new wxPanel(this);
-        // Double-buffer the main panel on Windows: without this, moving
-        // the transcript pane during a window drag leaves a trail of
-        // half-painted headers behind.
-        body->SetDoubleBuffered(true);
         auto* col = new wxBoxSizer(wxVERTICAL);
         body->SetSizer(col);
         createToolbar();
@@ -696,7 +692,6 @@ public:
         });
 
         transcriptPane_ = new wxPanel(body);
-        transcriptPane_->SetDoubleBuffered(true);
         auto* transcriptLayout = new wxBoxSizer(wxVERTICAL);
         auto* transcriptHeader = new wxBoxSizer(wxHORIZONTAL);
         transcriptDetails_ = new wxStaticText(transcriptPane_, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
@@ -1203,15 +1198,11 @@ private:
         layout->Show(chart_, showChart);
         layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
         layout->Show(transcriptPane_, showTranscript_);
-        // Freeze while the layout changes, then thaw and refresh once.
-        // Update() was tried before and made it worse: forcing a paint
-        // in the middle of a drag leaves a trail at every intermediate
-        // position, so do not force one here.
-        body->Freeze();
-        body->Layout();
-        body->Thaw();
-        body->Refresh();
+        // Set the proportions first, then lay out once. updateHeightLimit
+        // itself does not lay out, so this is the one layout for a
+        // visibility change.
         updateHeightLimit();
+        body->Layout();
     }
 
     void updateView(int width, int height) {
@@ -1364,19 +1355,12 @@ private:
             if (IsMaximized()) Maximize(false);
             SetSize(GetSize().x, minHeight);
         } else if (changed) {
-            // On Windows, Layout() alone leaves a ghost behind when the
-            // proportions flip: the chart jumps to its full height and the
-            // transcript header moves down in one step, but the old header
-            // pixels at the old position are not erased. Freeze the panel
-            // while the layout changes, then thaw and refresh once, so the
-            // move is painted as one step. Do not call Update() here: it
-            // was tried before and forced a paint at every intermediate
-            // position during a drag, which made the trail much worse.
-            auto* parent = chart_->GetParent();
-            parent->Freeze();
-            parent->Layout();
-            parent->Thaw();
-            parent->Refresh();
+            // One plain Layout, nothing else. Refresh(), Update(),
+            // Freeze()/Thaw() and SetDoubleBuffered() were all tried
+            // here and each made the Windows ghost trail worse, so they
+            // are deliberately gone. This Layout runs from updateView
+            // via CallAfter, outside the size event itself.
+            chart_->GetParent()->Layout();
         }
     }
 
