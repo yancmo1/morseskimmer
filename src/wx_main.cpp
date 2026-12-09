@@ -711,7 +711,7 @@ public:
         transcriptQsyButton_->SetToolTip(_("Tune the radio to the transcript frequency."));
         transcriptQsyButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { qsy(transcriptFrequency(), this); });
         transcriptHeader->Add(transcriptQsyButton_, 0, wxLEFT, 6);
-        transcriptFontMenuButton_ = new wxButton(transcriptPane_, wxID_ANY, _("Aa ▾"));
+        transcriptFontMenuButton_ = new wxButton(transcriptPane_, wxID_ANY, wxGetTranslation(wxString::FromUTF8("Aa \xE2\x96\xBE")));
         transcriptFontMenuButton_->SetToolTip(_("Change the decoded text size."));
         transcriptFontMenuButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { showTranscriptFontPopup(); });
         transcriptHeader->Add(transcriptFontMenuButton_, 0, wxLEFT, 6);
