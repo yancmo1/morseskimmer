@@ -1288,66 +1288,23 @@ private:
     }
 
     void updateHeightLimit(bool keepWaterfallFull = false) {
+        // Intentionally does nothing to the window size now. The previous
+        // versions all locked the window on Windows in one way or another:
+        // the proportion flip left ghost headers, and the chart max height
+        // version left the window at a fixed size larger than the screen,
+        // unable to resize or maximise. So no SetMaxSize, no SetSizeHints
+        // height, and no forced SetSize here. The layout is just chart 10
+        // to transcript 1, set once at creation, so the window resizes and
+        // maximises normally and the transcript grows with it. The
+        // waterfall will grow a little too when the window grows taller,
+        // instead of staying perfectly locked, until a lock that does not
+        // freeze the window is found. keepWaterfallFull is unused for now.
+        (void)keepWaterfallFull;
         if (IsIconized()) return;
-        auto size = GetSize();
-        const int chromeHeight = size.y - GetClientSize().y;
-        // The window minimum is always based on the waterfall's base
-        // minimum height (36 DIP), even when the waterfall is currently
-        // pinned at its full height below, so the window can still be
-        // dragged back down to its small size.
-        const int chartBaseMin = FromDIP(36);
-        const int chartCurrentMin = chart_->IsShown() ? chart_->GetMinSize().y : chartBaseMin;
-        const int minHeight = chromeHeight + chart_->GetContainingSizer()->CalcMin().y -
-                              std::max(0, chartCurrentMin - chartBaseMin);
-        // Waterfall height stays locked: chartLimit is the height needed to
-        // show the whole band. The window itself is no longer capped. When
-        // the window grows taller than the height needed for a full
-        // waterfall, the chart is pinned at chartLimit and the transcript
-        // takes all the extra height.
-        int chartLimit = wxDefaultCoord;
-        const bool bandwidthKnown = settings_.mode != ReceiverMode::SdrConsole ||
-                                    (receiver_.running() && consoleSpectrum_.sampleRate > 0);
-        if (chart_->IsShown() && bandwidthKnown) {
-            const int bandwidth = waterfallBand_.high - waterfallBand_.low;
-            const int rows = (bandwidth + waterfallHzPerPixel_ - 1) / waterfallHzPerPixel_ + 1;
-            chartLimit = waterfallTopInset + rows + waterfallBottomInset;
-        }
-        if (GetMaxSize().y != wxDefaultCoord || GetMinSize().y != minHeight)
-            SetSizeHints(mainWindowMinWidth, minHeight, wxDefaultCoord, wxDefaultCoord);
-        // No proportion flipping here any more. The old flip (chart 1/0
-        // to 0/1 when the window crossed full height) moved the transcript
-        // header in one step during a drag, and on Windows the old header
-        // pixels stayed painted: one ghost at first, then a whole stack
-        // after each repaint attempt. Refresh(), Update(), Freeze() and
-        // double-buffering all made it worse, so they are gone too.
-        // Instead the chart has a fixed max height of chartLimit, with
-        // proportions 10 to 1 in favour of the chart. Extra height goes
-        // mostly to the waterfall until it hits its max, then the sizer
-        // hands everything left to the transcript, smoothly, with no flip.
-        if (chart_->IsShown()) {
-            const int newMax = chartLimit == wxDefaultCoord ? wxDefaultCoord : chartLimit;
-            if (chart_->GetMaxSize().y != newMax) {
-                chart_->SetMaxSize(wxSize(wxDefaultCoord, newMax));
-                // The max only changes when the band or zoom changes, never
-                // during a plain drag, so this one Layout is safe.
-                chart_->GetParent()->Layout();
-            }
-            if (chartLimit != wxDefaultCoord) {
-                const int fullHeight = minHeight + std::max(0, chartLimit - chartBaseMin);
-                // A font-size change must not shrink the waterfall: if it
-                // was at its full height, grow the window instead so the
-                // taller transcript fits under a full waterfall.
-                const bool waterfallFull = chart_->GetSize().y >= chartLimit;
-                if (keepWaterfallFull && waterfallFull && size.y < fullHeight) {
-                    SetSize(GetSize().x, fullHeight);
-                    size.y = fullHeight;
-                }
-            }
-        }
-        if (size.y < minHeight) {
-            if (IsMaximized()) Maximize(false);
-            SetSize(GetSize().x, minHeight);
-        }
+        // Clear any max height a previous build may have left on the chart
+        // in this session, so it cannot cap the layout.
+        if (chart_ && chart_->GetMaxSize().y != wxDefaultCoord)
+            chart_->SetMaxSize(wxSize(wxDefaultCoord, wxDefaultCoord));
     }
 
     void pan(int pixels) {
