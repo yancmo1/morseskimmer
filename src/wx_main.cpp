@@ -1199,6 +1199,10 @@ private:
         layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
         layout->Show(transcriptPane_, showTranscript_);
         body->Layout();
+        // Same repaint as updateHeightLimit: without this, Windows can
+        // leave a ghost copy of the transcript header at its old spot.
+        body->Refresh();
+        body->Update();
         updateHeightLimit();
     }
 
@@ -1352,7 +1356,16 @@ private:
             if (IsMaximized()) Maximize(false);
             SetSize(GetSize().x, minHeight);
         } else if (changed) {
-            chart_->GetParent()->Layout();
+            // On Windows, Layout() alone leaves a ghost behind when the
+            // proportions flip: the chart jumps to its full height and the
+            // transcript header moves down in one step, but the old header
+            // pixels at the old position are not erased. Refresh and Update
+            // force a full repaint right away so the old copy disappears.
+            // On macOS the repaint happens anyway, so this is harmless there.
+            auto* parent = chart_->GetParent();
+            parent->Layout();
+            parent->Refresh();
+            parent->Update();
         }
     }
 
