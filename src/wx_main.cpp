@@ -650,6 +650,10 @@ public:
         display_.configure(appearance_);
         createMenu();
         auto* body = new wxPanel(this);
+        // Double-buffer the main panel on Windows: without this, moving
+        // the transcript pane during a window drag leaves a trail of
+        // half-painted headers behind.
+        body->SetDoubleBuffered(true);
         auto* col = new wxBoxSizer(wxVERTICAL);
         body->SetSizer(col);
         createToolbar();
@@ -692,6 +696,7 @@ public:
         });
 
         transcriptPane_ = new wxPanel(body);
+        transcriptPane_->SetDoubleBuffered(true);
         auto* transcriptLayout = new wxBoxSizer(wxVERTICAL);
         auto* transcriptHeader = new wxBoxSizer(wxHORIZONTAL);
         transcriptDetails_ = new wxStaticText(transcriptPane_, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
@@ -1198,11 +1203,14 @@ private:
         layout->Show(chart_, showChart);
         layout->GetItem(transcriptPane_)->SetProportion(showChart ? 0 : 1);
         layout->Show(transcriptPane_, showTranscript_);
+        // Freeze while the layout changes, then thaw and refresh once.
+        // Update() was tried before and made it worse: forcing a paint
+        // in the middle of a drag leaves a trail at every intermediate
+        // position, so do not force one here.
+        body->Freeze();
         body->Layout();
-        // Same repaint as updateHeightLimit: without this, Windows can
-        // leave a ghost copy of the transcript header at its old spot.
+        body->Thaw();
         body->Refresh();
-        body->Update();
         updateHeightLimit();
     }
 
@@ -1359,13 +1367,16 @@ private:
             // On Windows, Layout() alone leaves a ghost behind when the
             // proportions flip: the chart jumps to its full height and the
             // transcript header moves down in one step, but the old header
-            // pixels at the old position are not erased. Refresh and Update
-            // force a full repaint right away so the old copy disappears.
-            // On macOS the repaint happens anyway, so this is harmless there.
+            // pixels at the old position are not erased. Freeze the panel
+            // while the layout changes, then thaw and refresh once, so the
+            // move is painted as one step. Do not call Update() here: it
+            // was tried before and forced a paint at every intermediate
+            // position during a drag, which made the trail much worse.
             auto* parent = chart_->GetParent();
+            parent->Freeze();
             parent->Layout();
+            parent->Thaw();
             parent->Refresh();
-            parent->Update();
         }
     }
 
