@@ -566,6 +566,9 @@ public:
 
         auto* sizeRow = new wxBoxSizer(wxHORIZONTAL);
         smallerButton_ = new wxButton(this, wxID_ANY, _("-"));
+        // Keep - / + narrow: macOS gives buttons a wide default size, and
+        // a wide popup runs off the right edge of the window.
+        smallerButton_->SetMinSize(wxSize(FromDIP(28), wxDefaultCoord));
         smallerButton_->SetToolTip(_("Make the decoded text smaller."));
         smallerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(size_() - 1); });
         sizeRow->Add(smallerButton_, 0, wxRIGHT, FromDIP(6));
@@ -573,6 +576,7 @@ public:
                                       wxALIGN_CENTRE_HORIZONTAL);
         sizeRow->Add(sizeLabel_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
         largerButton_ = new wxButton(this, wxID_ANY, _("+"));
+        largerButton_->SetMinSize(wxSize(FromDIP(28), wxDefaultCoord));
         largerButton_->SetToolTip(_("Make the decoded text larger."));
         largerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(size_() + 1); });
         sizeRow->Add(largerButton_, 0, wxRIGHT, FromDIP(6));
@@ -894,17 +898,23 @@ private:
     }
 
     // Opens the Aa popup under the Aa button. The popup closes itself on
-    // an outside click or Escape. Position() puts the popup at
-    // origin + size and flips it above/left if it would run off screen,
-    // so the origin is the button's bottom-left corner and the offset is 0.
+    // an outside click or Escape. The Aa button sits at the right edge of
+    // the window, so the popup is right-aligned to it: its right edge lines
+    // up with the button's right edge, instead of its left edge lining up
+    // with the button's left edge and running off the right of the window.
+    // Position() needs the popup's real size to flip it if it would run off
+    // screen, so pass GetSize(), not (0, 0): a zero size told it the popup
+    // had no width, so it never flipped and Reset was cut off.
     void showTranscriptFontPopup() {
         if (!transcriptFontMenuButton_) return;
         auto* popup = new TranscriptFontPopup(
             this, [this] { return transcriptFontSize_; },
             [this](int size) { setTranscriptFontSize(size); });
+        const wxSize popupSize = popup->GetSize();
+        const wxSize buttonSize = transcriptFontMenuButton_->GetSize();
         const wxPoint origin = transcriptFontMenuButton_->GetScreenPosition() +
-                               wxPoint(0, transcriptFontMenuButton_->GetSize().y);
-        popup->Position(origin, wxSize(0, 0));
+                               wxPoint(buttonSize.x - popupSize.x, buttonSize.y);
+        popup->Position(origin, popupSize);
         popup->Popup();
     }
 
