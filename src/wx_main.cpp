@@ -17,6 +17,7 @@
 #include <wx/intl.h>
 #include <wx/listctrl.h>
 #include <wx/notebook.h>
+#include <wx/popupwin.h>
 #include <wx/rawbmp.h>
 #include <wx/spinctrl.h>
 #include <wx/stdpaths.h>
@@ -58,6 +59,9 @@ constexpr int mainWindowMinWidth = 620;
 constexpr int transcriptFontMinPt = 9;
 constexpr int transcriptFontMaxPt = 24;
 constexpr int transcriptFontDefaultPt = 11;
+constexpr int transcriptFontSmallPt = 11;
+constexpr int transcriptFontMediumPt = 14;
+constexpr int transcriptFontLargePt = 18;
 constexpr int transcriptPinToleranceHz = 50;
 constexpr int callsignMatchToleranceHz = 50;
 
@@ -545,6 +549,92 @@ private:
     bool clipped_ = false;
 };
 
+// Small popup for the transcript "Aa" button. A transient popup, not a
+// dialog: it closes on an outside click or Escape, and OnDismiss destroys
+// it (delayed, so it is safe while events are still in flight), so the
+// caller just creates it with new and shows it. Every button goes through
+// the same set-size callback as the old A-/A+ buttons, so sizing, clamping
+// and saving stay in one place.
+class TranscriptFontPopup final : public wxPopupTransientWindow {
+public:
+    TranscriptFontPopup(wxWindow* parent, std::function<int()> size, std::function<void(int)> setSize)
+        : wxPopupTransientWindow(parent, wxBORDER_SIMPLE), size_(std::move(size)),
+          setSize_(std::move(setSize)) {
+        auto* layout = new wxBoxSizer(wxVERTICAL);
+        const int margin = FromDIP(10);
+        layout->Add(new wxStaticText(this, wxID_ANY, _("Text Size")), 0, wxLEFT | wxRIGHT | wxTOP, margin);
+
+        auto* sizeRow = new wxBoxSizer(wxHORIZONTAL);
+        smallerButton_ = new wxButton(this, wxID_ANY, _("-"));
+        smallerButton_->SetToolTip(_("Make the decoded text smaller."));
+        smallerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(size_() - 1); });
+        sizeRow->Add(smallerButton_, 0, wxRIGHT, FromDIP(6));
+        sizeLabel_ = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                      wxALIGN_CENTRE_HORIZONTAL);
+        sizeRow->Add(sizeLabel_, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        largerButton_ = new wxButton(this, wxID_ANY, _("+"));
+        largerButton_->SetToolTip(_("Make the decoded text larger."));
+        largerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(size_() + 1); });
+        sizeRow->Add(largerButton_, 0, wxRIGHT, FromDIP(6));
+        auto* resetButton = new wxButton(this, wxID_ANY, _("Reset"));
+        resetButton->SetToolTip(_("Back to the default text size."));
+        resetButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontDefaultPt); });
+        sizeRow->Add(resetButton, 0);
+        layout->Add(sizeRow, 0, wxLEFT | wxRIGHT | wxTOP, margin);
+
+        auto* presetRow = new wxBoxSizer(wxHORIZONTAL);
+        smallButton_ = new wxButton(this, wxID_ANY, _("Small"));
+        smallButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontSmallPt); });
+        presetRow->Add(smallButton_, 0, wxRIGHT, FromDIP(6));
+        mediumButton_ = new wxButton(this, wxID_ANY, _("Medium"));
+        mediumButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontMediumPt); });
+        presetRow->Add(mediumButton_, 0, wxRIGHT, FromDIP(6));
+        largeButton_ = new wxButton(this, wxID_ANY, _("Large"));
+        largeButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { change(transcriptFontLargePt); });
+        presetRow->Add(largeButton_, 0);
+        layout->Add(presetRow, 0, wxALL, margin);
+
+        SetSizer(layout);
+        layout->Fit(this);
+        refresh();
+    }
+
+    // Label and buttons after a size change. The preset that matches the
+    // current size is disabled, so it reads as the active one. A size set
+    // with - / + that matches no preset leaves all three enabled.
+    void refresh() {
+        const int current = size_();
+        sizeLabel_->SetLabel(wxString::Format(_("%d pt"), current));
+        smallerButton_->Enable(current > transcriptFontMinPt);
+        largerButton_->Enable(current < transcriptFontMaxPt);
+        smallButton_->Enable(current != transcriptFontSmallPt);
+        mediumButton_->Enable(current != transcriptFontMediumPt);
+        largeButton_->Enable(current != transcriptFontLargePt);
+        Layout();
+    }
+
+protected:
+    // Called when the popup goes away for any reason other than a direct
+    // Dismiss() call (outside click, focus loss, Escape). Destroy it, so
+    // opening the popup again does not leave hidden copies behind.
+    void OnDismiss() override { Destroy(); }
+
+private:
+    void change(int size) {
+        setSize_(size);
+        refresh();
+    }
+
+    std::function<int()> size_;
+    std::function<void(int)> setSize_;
+    wxButton* smallerButton_ = nullptr;
+    wxButton* largerButton_ = nullptr;
+    wxButton* smallButton_ = nullptr;
+    wxButton* mediumButton_ = nullptr;
+    wxButton* largeButton_ = nullptr;
+    wxStaticText* sizeLabel_ = nullptr;
+};
+
 class MainWindow final : public wxFrame {
 public:
     MainWindow() : wxFrame(nullptr, wxID_ANY, "Morse Skimmer", wxDefaultPosition, wxSize(900, 590)), timer_(this) {
@@ -617,14 +707,10 @@ public:
         transcriptQsyButton_->SetToolTip(_("Tune the radio to the transcript frequency."));
         transcriptQsyButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { qsy(transcriptFrequency(), this); });
         transcriptHeader->Add(transcriptQsyButton_, 0, wxLEFT, 6);
-        transcriptFontSmallerButton_ = new wxButton(transcriptPane_, wxID_ANY, _("A-"));
-        transcriptFontSmallerButton_->SetToolTip(_("Make the decoded text smaller."));
-        transcriptFontSmallerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { setTranscriptFontSize(transcriptFontSize_ - 1); });
-        transcriptHeader->Add(transcriptFontSmallerButton_, 0, wxLEFT, 6);
-        transcriptFontLargerButton_ = new wxButton(transcriptPane_, wxID_ANY, _("A+"));
-        transcriptFontLargerButton_->SetToolTip(_("Make the decoded text larger."));
-        transcriptFontLargerButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { setTranscriptFontSize(transcriptFontSize_ + 1); });
-        transcriptHeader->Add(transcriptFontLargerButton_, 0, wxLEFT, 6);
+        transcriptFontMenuButton_ = new wxButton(transcriptPane_, wxID_ANY, _("Aa ▾"));
+        transcriptFontMenuButton_->SetToolTip(_("Change the decoded text size."));
+        transcriptFontMenuButton_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { showTranscriptFontPopup(); });
+        transcriptHeader->Add(transcriptFontMenuButton_, 0, wxLEFT, 6);
         transcriptLayout->Add(transcriptHeader, 0, wxEXPAND | wxBOTTOM, 4);
         transcriptText_ = new wxTextCtrl(transcriptPane_, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
@@ -804,9 +890,22 @@ private:
         if (!transcriptText_) return;
         transcriptText_->SetFont(wxFontInfo(transcriptFontSize_).Family(wxFONTFAMILY_TELETYPE));
         transcriptText_->SetMinSize(wxSize(wxDefaultCoord, 2 * transcriptText_->GetCharHeight() + FromDIP(8)));
-        if (transcriptFontSmallerButton_) transcriptFontSmallerButton_->Enable(transcriptFontSize_ > transcriptFontMinPt);
-        if (transcriptFontLargerButton_) transcriptFontLargerButton_->Enable(transcriptFontSize_ < transcriptFontMaxPt);
         if (transcriptPane_) transcriptPane_->Layout();
+    }
+
+    // Opens the Aa popup under the Aa button. The popup closes itself on
+    // an outside click or Escape. Position() puts the popup at
+    // origin + size and flips it above/left if it would run off screen,
+    // so the origin is the button's bottom-left corner and the offset is 0.
+    void showTranscriptFontPopup() {
+        if (!transcriptFontMenuButton_) return;
+        auto* popup = new TranscriptFontPopup(
+            this, [this] { return transcriptFontSize_; },
+            [this](int size) { setTranscriptFontSize(size); });
+        const wxPoint origin = transcriptFontMenuButton_->GetScreenPosition() +
+                               wxPoint(0, transcriptFontMenuButton_->GetSize().y);
+        popup->Position(origin, wxSize(0, 0));
+        popup->Popup();
     }
 
     void setTranscriptFontSize(int size) {
@@ -2616,8 +2715,7 @@ private:
     wxToggleButton* followVfoButton_ = nullptr;
     bool followVfo_ = false;
     wxButton* transcriptQsyButton_ = nullptr;
-    wxButton* transcriptFontSmallerButton_ = nullptr;
-    wxButton* transcriptFontLargerButton_ = nullptr;
+    wxButton* transcriptFontMenuButton_ = nullptr;
     int transcriptFontSize_ = transcriptFontDefaultPt;
     wxTextCtrl* transcriptText_ = nullptr;
     bool showBandmap_ = true, showSpectrogram_ = true, showTranscript_ = true;
